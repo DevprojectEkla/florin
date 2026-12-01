@@ -11,6 +11,8 @@ import { usePagination } from '../hooks/usePagination';
 import { splitLabel } from '../lib/utils';
 import { parseSearchQuery, applySearchQuery } from '../lib/searchParser';
 import { DataTable, VirtualDataTable, ColumnVisibilityMenu, PaginationControls } from '../components/table';
+import { sortRows } from '../components/table/sort';
+import { DuplicateFinderModal, findDuplicateGroups } from '../components/transactions/DuplicateFinderModal';
 import { FilterPanel, PresetFilters } from '../components/filters';
 import { StatsBar } from '../components/transactions/StatsBar';
 import { BulkActionsToolbar } from '../components/transactions/BulkActionsToolbar';
@@ -121,49 +123,6 @@ export default function Transactions() {
     return result;
   }, [transactions, filters]);
 
-  // Apply pagination if in paginated mode
-  const displayData = viewMode === 'paginated' 
-    ? pagination.getPaginatedData(filtered)
-    : filtered;
-
-  // Detail modal
-  const [selectedTransaction, setSelectedTransaction] = useState<TransactionWithCategory | null>(null);
-  const selectedIndex = selectedTransaction 
-    ? filtered.findIndex(tx => tx.id === selectedTransaction.id)
-    : -1;
-
-  const handleNavigate = (direction: 'prev' | 'next') => {
-    if (selectedIndex === -1) return;
-    const newIndex = direction === 'prev' ? selectedIndex - 1 : selectedIndex + 1;
-    if (newIndex >= 0 && newIndex < filtered.length) {
-      setSelectedTransaction(filtered[newIndex]);
-    }
-  };
-
-  // Selection
-  const {
-    selectedIds,
-    selectedCount,
-    toggleItem,
-    selectAll,
-    clearSelection,
-    isAllSelected,
-    isSomeSelected,
-  } = useTransactionSelection(displayData); // Use displayData for selection in paginated mode
-
-  // Handle Cmd/Ctrl+A to select all
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'a' && filtered.length > 0) {
-        e.preventDefault();
-        selectAll();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [filtered.length, selectAll]);
-
   // Define table columns
   const columns: Column<TransactionWithCategory>[] = useMemo(() => [
     {
@@ -181,9 +140,9 @@ export default function Transactions() {
       id: 'type',
       label: t('transaction.type'),
       accessor: (tx) => splitLabel(tx.label_clean ?? tx.label).type,
-      width: 'w-28',
+      width: 'w-32',
       render: (value) => (
-        <span className="text-xs text-slate-500 bg-slate-700/50 px-1.5 py-0.5 rounded whitespace-nowrap">
+        <span className="text-xs text-slate-500 bg-slate-700/50 px-1.5 py-0.5 rounded inline-block max-w-full truncate align-middle" title={value || undefined}>
           {value || '—'}
         </span>
       ),
@@ -192,9 +151,9 @@ export default function Transactions() {
       id: 'label',
       label: t('transaction.label'),
       accessor: (tx) => splitLabel(tx.label_clean ?? tx.label).detail,
-      width: 'max-w-md',
+      // No width: takes the remaining space; long text is cut with an ellipsis
       render: (value, tx) => (
-        <span className="text-slate-200 truncate block" title={tx.label}>
+        <span className="text-slate-200 truncate block" title={tx.label.replace(/\s+/g, ' ')}>
           {value}
         </span>
       ),
@@ -216,6 +175,17 @@ export default function Transactions() {
       align: 'right',
       render: (value) =>
         value ? <span className="amount-credit">{value.toFixed(2)}</span> : null,
+    },
+    {
+      id: 'amount',
+      label: t('transaction.amount'),
+      // Signed amount: lets duplicates sort next to each other whether debit or credit
+      accessor: (tx) => Math.round(((tx.credit ?? 0) - (tx.debit ?? 0)) * 100) / 100,
+      width: 'w-28',
+      align: 'right',
+      render: (value: number) => (
+        <span className={value < 0 ? 'amount-debit' : 'amount-credit'}>{value.toFixed(2)}</span>
+      ),
     },
     {
       id: 'category',
@@ -253,6 +223,59 @@ export default function Transactions() {
     },
   ], [t, categories, updateCategory, theme]);
 
+  // Sort the whole result *before* paginating, so ordering holds across pages
+  // (otherwise identical rows can end up on different pages).
+  const sorted = useMemo(
+    () => sortRows(filtered, columns, sortConfig),
+    [filtered, columns, sortConfig]
+  );
+
+  const displayData = viewMode === 'paginated'
+    ? pagination.getPaginatedData(sorted)
+    : sorted;
+
+  // Suspected duplicates (same account, date and amount) among all loaded rows
+  const [showDuplicates, setShowDuplicates] = useState(false);
+  const duplicateGroups = useMemo(() => findDuplicateGroups(transactions), [transactions]);
+
+  // Detail modal
+  const [selectedTransaction, setSelectedTransaction] = useState<TransactionWithCategory | null>(null);
+  const selectedIndex = selectedTransaction 
+    ? sorted.findIndex(tx => tx.id === selectedTransaction.id)
+    : -1;
+
+  const handleNavigate = (direction: 'prev' | 'next') => {
+    if (selectedIndex === -1) return;
+    const newIndex = direction === 'prev' ? selectedIndex - 1 : selectedIndex + 1;
+    if (newIndex >= 0 && newIndex < sorted.length) {
+      setSelectedTransaction(sorted[newIndex]);
+    }
+  };
+
+  // Selection
+  const {
+    selectedIds,
+    selectedCount,
+    toggleItem,
+    selectAll,
+    clearSelection,
+    isAllSelected,
+    isSomeSelected,
+  } = useTransactionSelection(displayData); // Use displayData for selection in paginated mode
+
+  // Handle Cmd/Ctrl+A to select all
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'a' && filtered.length > 0) {
+        e.preventDefault();
+        selectAll();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [filtered.length, selectAll]);
+
   return (
     <div className="p-6 space-y-4">
       {/* Header */}
@@ -271,6 +294,19 @@ export default function Transactions() {
               {t('manual_tx.add_button')}
             </button>
           )}
+          {/* Duplicate finder */}
+          <button
+            onClick={() => setShowDuplicates(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 border border-slate-700 hover:border-slate-500 text-slate-200 text-sm rounded-lg transition-colors"
+            title={t('duplicates.button_hint')}
+          >
+            🧹 {t('duplicates.button')}
+            {duplicateGroups.length > 0 && (
+              <span className="bg-amber-500/20 text-amber-400 text-xs px-1.5 rounded-full">
+                {duplicateGroups.length}
+              </span>
+            )}
+          </button>
           {/* View Mode Toggle */}
           <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg">
             <button
@@ -350,6 +386,32 @@ export default function Transactions() {
         onClearSelection={clearSelection}
       />
 
+      {/* Sorting shortcut */}
+      <div className="flex items-center gap-2 text-xs text-slate-500">
+        <span>{t('transactions.sort_by')}</span>
+        <button
+          className="px-2 py-1 rounded border border-slate-700 hover:border-slate-500 text-slate-300"
+          onClick={() => setSortConfig([{ column: 'date', direction: 'desc' }])}
+        >
+          {t('transactions.sort_date')}
+        </button>
+        <button
+          className={`px-2 py-1 rounded border text-slate-300 ${
+            sortConfig.length === 2 && sortConfig[0].column === 'date' && sortConfig[1].column === 'amount'
+              ? 'border-florin-400'
+              : 'border-slate-700 hover:border-slate-500'
+          }`}
+          title={t('transactions.sort_date_amount_hint')}
+          onClick={() => setSortConfig([
+            { column: 'date', direction: 'desc' },
+            { column: 'amount', direction: 'asc' },
+          ])}
+        >
+          {t('transactions.sort_date_amount')}
+        </button>
+        <span className="ml-2">{t('transactions.sort_shift_hint')}</span>
+      </div>
+
       {/* Count */}
       <p className="text-xs text-slate-500">
         {viewMode === 'paginated' 
@@ -364,6 +426,7 @@ export default function Transactions() {
           columns={columns}
           visibleColumns={visibleColumns}
           sortConfig={sortConfig}
+          presorted
           onSortChange={setSortConfig}
           isLoading={isLoading}
           emptyMessage={t('common.empty')}
@@ -385,6 +448,7 @@ export default function Transactions() {
             columns={columns}
             visibleColumns={visibleColumns}
             sortConfig={sortConfig}
+            presorted
             onSortChange={setSortConfig}
             isLoading={isLoading}
             emptyMessage={t('common.empty')}
@@ -407,6 +471,12 @@ export default function Transactions() {
         </div>
       )}
 
+      <DuplicateFinderModal
+        open={showDuplicates}
+        groups={duplicateGroups}
+        onClose={() => setShowDuplicates(false)}
+      />
+
       {/* Transaction Detail Modal */}
       <TransactionDetailModal
         transaction={selectedTransaction}
@@ -414,7 +484,7 @@ export default function Transactions() {
         onClose={() => setSelectedTransaction(null)}
         onNavigate={handleNavigate}
         canNavigatePrev={selectedIndex > 0}
-        canNavigateNext={selectedIndex < filtered.length - 1}
+        canNavigateNext={selectedIndex < sorted.length - 1}
       />
 
       {/* Add Manual Transaction Modal */}

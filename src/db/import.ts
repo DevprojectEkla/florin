@@ -2,7 +2,8 @@ import { getDb } from './client';
 import { dedupKey } from '../lib/utils';
 import { resolveFiscalYearForDate, getLegacyAccountId } from './accounts';
 import { scopeDedupHash } from '../lib/accounts';
-import { dateSpan, planImport, type DbTx, type ExtraRow } from '../lib/reconcile';
+import { dateSpan, planByMonth, planImport, type DbTx, type Doubt, type ExtraRow, type MonthPlan } from '../lib/reconcile';
+import { deleteTransactions } from './transactions';
 import { storeImportedFile } from '../lib/import-store';
 import type { ParsedImport } from '../lib/ca-parser';
 
@@ -27,6 +28,81 @@ export interface ImportResult {
 export interface ImportOptions {
   /** Raw bytes of the source file; when given, a copy is kept in the app's import folder. */
   sourceBytes?: Uint8Array;
+  /**
+   * Indexes (in `parsed.transactions`) of doubtful rows the user confirmed are
+   * already in the app under another label. They are not inserted.
+   */
+  sameAs?: number[];
+}
+
+async function loadDbRows(accountId: number, span: { from: string; to: string } | null): Promise<DbTx[]> {
+  if (!span) return [];
+  const db = await getDb();
+  return db.select<DbTx[]>(
+    `SELECT id, date, label, debit, credit, dedup_hash
+     FROM transactions
+     WHERE account_id = ? AND date BETWEEN ? AND ?`,
+    [accountId, span.from, span.to]
+  );
+}
+
+/** Period the file is the source of truth for: its rows, widened to the period it declares. */
+function syncSpan(parsed: ParsedImport): { from: string; to: string } | null {
+  const span = dateSpan(parsed.transactions);
+  if (!span) return null;
+  return {
+    from: parsed.periodFrom && parsed.periodFrom < span.from ? parsed.periodFrom : span.from,
+    to: parsed.periodTo && parsed.periodTo > span.to ? parsed.periodTo : span.to,
+  };
+}
+
+/** Month-by-month comparison of the file with the app, without changing anything. */
+export async function previewMonthSync(parsed: ParsedImport, accountId: number): Promise<MonthPlan[]> {
+  const dbRows = await loadDbRows(accountId, syncSpan(parsed));
+  return planByMonth(parsed.transactions, dbRows);
+}
+
+export interface MonthSyncResult {
+  imported: number;
+  removed: number;
+}
+
+/**
+ * Make the app match the file, for the given months only: delete the rows the
+ * file does not account for (duplicates, rows absent from the file), then
+ * insert what is missing. Manual entries are never deleted.
+ */
+export async function applyMonthSync(
+  parsed: ParsedImport,
+  accountId: number,
+  months: string[]
+): Promise<MonthSyncResult> {
+  const wanted = new Set(months);
+  const plans = (await previewMonthSync(parsed, accountId)).filter((p) => wanted.has(p.month));
+
+  const ids = plans.flatMap((p) => p.extras.map((e) => e.id));
+  await deleteTransactions(ids);
+
+  const rows = parsed.transactions.filter((tx) => wanted.has(tx.date.slice(0, 7)));
+  let imported = 0;
+  if (plans.some((p) => p.toInsert.length > 0)) {
+    const subset: ParsedImport = { ...parsed, transactions: rows, transactionRows: undefined };
+    const fy = await resolveFiscalYearForDate(accountId, rows.map((r) => r.date).sort()[0]);
+    // Rows paired on date and amount only are kept as they are in the app
+    const sameAs = (await findImportDoubts(subset, accountId)).map((d) => d.fileIndex);
+    const result = await importTransactions(subset, accountId, fy.id, { sameAs });
+    imported = result.imported;
+  }
+  return { imported, removed: ids.length };
+}
+
+/**
+ * Dry run: file rows that match an app row on date and amount but not on
+ * label. The caller asks the user about each one before importing.
+ */
+export async function findImportDoubts(parsed: ParsedImport, accountId: number): Promise<Doubt[]> {
+  const dbRows = await loadDbRows(accountId, dateSpan(parsed.transactions));
+  return planImport(parsed.transactions, dbRows).doubts;
 }
 
 /**
@@ -89,15 +165,8 @@ export async function importTransactions(
   );
 
   // 4. Compare the file with what the app already holds on the same period
-  const dbRows: DbTx[] = span
-    ? await db.select<DbTx[]>(
-        `SELECT id, date, label, debit, credit, dedup_hash
-         FROM transactions
-         WHERE account_id = ? AND date BETWEEN ? AND ?`,
-        [accountId, span.from, span.to]
-      )
-    : [];
-  const plan = planImport(parsed.transactions, dbRows);
+  const dbRows = await loadDbRows(accountId, span);
+  const plan = planImport(parsed.transactions, dbRows, new Set(options.sameAs ?? []));
 
   // 5. Insert only what is missing
   const usedHashes = new Set<string>();

@@ -118,4 +118,26 @@ describe('splitLabel', () => {
     expect(result.type).toBe('Prélèvement');
     expect(result.detail).toContain('Frais carte');
   });
+
+  it('detects the type of multi-line labels with accents (xlsx export)', () => {
+    const r = splitLabel('Virement émis\nVIR INST vers Alice Martin - Loyer');
+    expect(r.type).toBe('Virement émis');
+    expect(r.detail).toBe('VIR INST vers Alice Martin - Loyer');
+  });
+
+  it('detects the type of labels joined with " - " (csv import)', () => {
+    const r = splitLabel('Paiement par carte - X0001 BOULANGERIE');
+    expect(r.type).toBe('Carte');
+    expect(r.detail).toBe('BOULANGERIE');
+  });
+
+  it('uses a short first line as type for unknown banks', () => {
+    const r = splitLabel('Card payment\nCAFE DU COIN\nParis');
+    expect(r.type).toBe('Card payment');
+    expect(r.detail).toBe('CAFE DU COIN Paris');
+  });
+
+  it('flattens whitespace in the detail', () => {
+    expect(splitLabel('Something   \n\n  random   text').detail).not.toMatch(/\s{2,}|\n/);
+  });
 });

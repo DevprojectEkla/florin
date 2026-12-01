@@ -1,3 +1,4 @@
+import { alignClass } from './ColGroup';
 import type { Column } from './types';
 
 interface TableRowProps<T = any> {
@@ -32,7 +33,7 @@ export function TableRow<T>({
       onClick={() => onClick?.(row)}
     >
       {selectable && (
-        <td className="px-3 py-2 w-12">
+        <td className="px-3 py-2">
           <input
             type="checkbox"
             checked={isSelected}
@@ -52,7 +53,7 @@ export function TableRow<T>({
         return (
           <td
             key={column.id}
-            className={`px-3 py-2 text-${column.align || 'left'} ${column.width || ''}`}
+            className={`px-3 py-2 overflow-hidden ${alignClass[column.align ?? 'left']}`}
           >
             {rendered}
           </td>

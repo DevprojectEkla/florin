@@ -6,7 +6,10 @@ import * as XLSX from 'xlsx';
 import Modal from '../components/ui/Modal';
 import { getImportHistory, type ImportHistoryRow } from '../db/import-history';
 import { importsFolderPath, readStoredFile } from '../lib/import-store';
-import { decodeCsvBytes, readCsvTable } from '../lib/csv-import';
+import { decodeCsvBytes, readCsvTable, type CsvTable } from '../lib/csv-import';
+import { parseStoredFile } from '../lib/stored-import';
+import MonthSyncModal from '../components/import/MonthSyncModal';
+import type { ParsedImport } from '../lib/ca-parser';
 
 /** Rendering thousands of rows in a plain table is slow; the viewer is for inspection. */
 const MAX_VIEW_ROWS = 3000;
@@ -19,6 +22,20 @@ export default function ImportHistory() {
   });
   const [folder, setFolder] = useState('');
   const [viewing, setViewing] = useState<ImportHistoryRow | null>(null);
+  const [syncing, setSyncing] = useState<{ parsed: ParsedImport; accountId: number } | null>(null);
+  const [syncError, setSyncError] = useState('');
+
+  /** Re-read the stored copy of a file and open the strict month-by-month sync on it. */
+  async function startSync(r: ImportHistoryRow) {
+    setSyncError('');
+    try {
+      const parsed = await parseStoredFile(await readStoredFile(r.stored_path!), r.filename);
+      if (!parsed) throw new Error('parse');
+      setSyncing({ parsed, accountId: r.account_id });
+    } catch {
+      setSyncError(t('import_history.read_error'));
+    }
+  }
 
   useEffect(() => {
     importsFolderPath().then(setFolder).catch(() => setFolder(''));
@@ -38,6 +55,8 @@ export default function ImportHistory() {
           {t('import_history.folder')}: {folder}
         </p>
       )}
+
+      {syncError && <p role="alert" className="text-red-400 text-sm mb-3">{syncError}</p>}
 
       {isLoading ? (
         <div className="text-slate-400 text-sm">{t('common.loading')}</div>
@@ -83,7 +102,15 @@ export default function ImportHistory() {
                     >
                       {r.rows_in_app}{!matches && ' ⚠'}
                     </td>
-                    <td className="px-3 py-2 text-right">
+                    <td className="px-3 py-2 text-right whitespace-nowrap">
+                      <button
+                        className="btn-ghost text-xs disabled:opacity-40"
+                        disabled={!r.stored_path}
+                        title={r.stored_path ? t('month_sync.button_hint') : t('import_history.no_copy')}
+                        onClick={() => startSync(r)}
+                      >
+                        ⚖ {t('month_sync.button')}
+                      </button>
                       <button
                         className="btn-ghost text-xs disabled:opacity-40"
                         disabled={!r.stored_path}
@@ -101,6 +128,15 @@ export default function ImportHistory() {
         </div>
       )}
 
+      {syncing && (
+        <MonthSyncModal
+          open
+          parsed={syncing.parsed}
+          accountId={syncing.accountId}
+          onClose={() => setSyncing(null)}
+        />
+      )}
+
       {viewing && <FileViewer batch={viewing} onClose={() => setViewing(null)} />}
     </div>
   );
@@ -108,28 +144,50 @@ export default function ImportHistory() {
 
 // ─── File viewer ─────────────────────────────────────────────────────────────
 
-async function loadRows(batch: ImportHistoryRow): Promise<string[][]> {
+interface LoadedFile {
+  rows: string[][];
+  /**
+   * Indexes of the lines that are transactions (the rest is header, preamble,
+   * blank lines…). Null when the file could not be re-parsed.
+   */
+  txRows: Set<number> | null;
+}
+
+/** Re-run the import parser on the stored copy to learn which lines are transactions. */
+async function findTransactionRows(
+  bytes: Uint8Array,
+  filename: string,
+  table: CsvTable | null
+): Promise<Set<number> | null> {
+  const parsed = await parseStoredFile(bytes, filename, table ?? undefined);
+  return parsed?.transactionRows ? new Set(parsed.transactionRows) : null;
+}
+
+async function loadRows(batch: ImportHistoryRow): Promise<LoadedFile> {
   const bytes = await readStoredFile(batch.stored_path!);
   if (/\.(csv|txt)$/i.test(batch.filename)) {
-    return readCsvTable(decodeCsvBytes(bytes)).rows;
+    const table = readCsvTable(decodeCsvBytes(bytes));
+    return { rows: table.rows, txRows: await findTransactionRows(bytes, batch.filename, table) };
   }
   const wb = XLSX.read(bytes, { type: 'array' });
   const sheet = wb.Sheets[wb.SheetNames[0]];
-  return XLSX.utils
+  const rows = XLSX.utils
     .sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: '' })
     .map((row) => row.map((cell) => String(cell ?? '')));
+  return { rows, txRows: await findTransactionRows(bytes, batch.filename, null) };
 }
 
 function FileViewer({ batch, onClose }: { batch: ImportHistoryRow; onClose: () => void }) {
   const { t } = useTranslation();
-  const [rows, setRows] = useState<string[][] | null>(null);
+  const [file, setFile] = useState<LoadedFile | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  const [onlyTransactions, setOnlyTransactions] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
     loadRows(batch)
-      .then((r) => { if (!cancelled) setRows(r); })
+      .then((f) => { if (!cancelled) setFile(f); })
       .catch((e) => {
         if (import.meta.env.DEV) console.error('Viewer error:', e);
         if (!cancelled) setError(t('import_history.read_error'));
@@ -137,15 +195,25 @@ function FileViewer({ batch, onClose }: { batch: ImportHistoryRow; onClose: () =
     return () => { cancelled = true; };
   }, [batch, t]);
 
+  const rows = file?.rows ?? null;
+  const txRows = file?.txRows ?? null;
+  const txCount = txRows?.size ?? batch.rows_in_file ?? 0;
+  const expected = batch.rows_in_file ?? 0;
+
   const filtered = useMemo(() => {
     if (!rows) return [];
     const q = query.trim().toLowerCase();
-    const list = q ? rows.filter((r) => r.some((c) => c.toLowerCase().includes(q))) : rows;
+    const list = rows
+      .map((cells, line) => ({ cells, line }))
+      .filter(({ cells, line }) => {
+        if (onlyTransactions && txRows && !txRows.has(line)) return false;
+        return !q || cells.some((c) => c.toLowerCase().includes(q));
+      });
     return list.slice(0, MAX_VIEW_ROWS);
-  }, [rows, query]);
+  }, [rows, query, onlyTransactions, txRows]);
 
   const columns = useMemo(
-    () => filtered.reduce((max, r) => Math.max(max, r.length), 0),
+    () => filtered.reduce((max, r) => Math.max(max, r.cells.length), 0),
     [filtered]
   );
 
@@ -163,21 +231,50 @@ function FileViewer({ batch, onClose }: { batch: ImportHistoryRow; onClose: () =
         {!rows && !error && <p className="text-slate-400 text-sm">{t('common.loading')}</p>}
         {rows && (
           <>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <p
+                className={txCount === expected ? 'text-green-400' : 'text-amber-400'}
+                role="status"
+              >
+                {txCount === expected ? '✓ ' : '⚠ '}
+                {t('import_history.tx_rows', { count: txCount, lines: rows.length })}
+                {txCount !== expected && ` — ${t('import_history.tx_rows_expected', { count: expected })}`}
+              </p>
+              {txRows && (
+                <label className="flex items-center gap-2 text-slate-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={onlyTransactions}
+                    onChange={(e) => setOnlyTransactions(e.target.checked)}
+                  />
+                  {t('import_history.only_transactions')}
+                </label>
+              )}
+            </div>
             <p className="text-xs text-slate-500">
-              {t('import_history.rows_shown', { shown: filtered.length, total: rows.length })}
+              {t('import_history.rows_shown', { shown: filtered.length, total: onlyTransactions && txRows ? txRows.size : rows.length })}
             </p>
             <div className="overflow-auto max-h-[60vh] border border-slate-700 rounded-lg">
               <table className="w-full text-xs font-mono">
                 <tbody>
-                  {filtered.map((row, i) => (
-                    <tr key={i} className="border-b border-slate-700/50 last:border-0 align-top">
-                      {Array.from({ length: columns }, (_, c) => (
-                        <td key={c} className="px-2 py-1 text-slate-300 whitespace-pre-wrap">
-                          {row[c] ?? ''}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
+                  {filtered.map(({ cells, line }) => {
+                    const isTx = !txRows || txRows.has(line);
+                    return (
+                      <tr
+                        key={line}
+                        className={`border-b border-slate-700/50 last:border-0 align-top ${
+                          isTx ? '' : 'opacity-40'
+                        }`}
+                      >
+                        <td className="px-2 py-1 text-slate-600 text-right select-none">{line + 1}</td>
+                        {Array.from({ length: columns }, (_, c) => (
+                          <td key={c} className="px-2 py-1 text-slate-300 whitespace-pre-wrap break-words">
+                            {cells[c] ?? ''}
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -26,6 +26,8 @@ export interface ParsedImport {
   periodFrom: string | null;
   periodTo: string | null;
   transactions: ParsedTransaction[];
+  /** Index of each transaction's line in the source sheet/table (same order as `transactions`). */
+  transactionRows?: number[];
 }
 
 /**
@@ -61,6 +63,7 @@ export function parseCAFile(buffer: ArrayBuffer, filename: string): ParsedImport
 
   // Parse transactions starting after header
   const transactions: ParsedTransaction[] = [];
+  const transactionRows: number[] = [];
   for (let i = headerIdx + 1; i < rows.length; i++) {
     const row = rows[i];
     if (!row || row.length < 2) continue;
@@ -86,6 +89,7 @@ export function parseCAFile(buffer: ArrayBuffer, filename: string): ParsedImport
     if (debit === null && credit === null) continue;
 
     transactions.push({ date, label, debit, credit });
+    transactionRows.push(i);
   }
 
   return {
@@ -95,6 +99,7 @@ export function parseCAFile(buffer: ArrayBuffer, filename: string): ParsedImport
     periodFrom,
     periodTo,
     transactions,
+    transactionRows,
   };
 }
 

@@ -35,4 +35,6 @@ export interface DataTableProps<T = any> {
   onSelectAll?: () => void;
   isAllSelected?: boolean;
   isSomeSelected?: boolean;
+  /** Data is already sorted according to `sortConfig` (skip the table's own sort). */
+  presorted?: boolean;
 }
