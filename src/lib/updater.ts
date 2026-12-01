@@ -34,27 +34,39 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
   };
 }
 
+let inFlight: Promise<void> | null = null;
+
 /**
- * Download and install, then restart. `onProgress` receives a 0..1 fraction
- * (or null when the size is unknown). On Windows the installer closes the app
- * itself, so relaunch() may never run there — that is expected.
+ * Download and install (does NOT restart — call restartApp() afterwards).
+ * `onProgress` receives a 0..1 fraction (or null when the size is unknown).
+ * Concurrent calls share one download. On Windows the installer closes the
+ * app itself, so code after this may never run there — that is expected.
  */
-export async function installUpdate(
+export function installUpdate(
   update: Update,
   onProgress?: (fraction: number | null) => void
 ): Promise<void> {
+  if (inFlight) return inFlight;
   let total = 0;
   let received = 0;
-  await update.downloadAndInstall((event) => {
-    if (event.event === 'Started') {
-      total = event.data.contentLength ?? 0;
-      onProgress?.(total > 0 ? 0 : null);
-    } else if (event.event === 'Progress') {
-      received += event.data.chunkLength;
-      onProgress?.(total > 0 ? Math.min(1, received / total) : null);
-    } else if (event.event === 'Finished') {
-      onProgress?.(1);
-    }
-  });
+  inFlight = update
+    .downloadAndInstall((event) => {
+      if (event.event === 'Started') {
+        total = event.data.contentLength ?? 0;
+        onProgress?.(total > 0 ? 0 : null);
+      } else if (event.event === 'Progress') {
+        received += event.data.chunkLength;
+        onProgress?.(total > 0 ? Math.min(1, received / total) : null);
+      } else if (event.event === 'Finished') {
+        onProgress?.(1);
+      }
+    })
+    .finally(() => {
+      inFlight = null;
+    });
+  return inFlight;
+}
+
+export async function restartApp(): Promise<void> {
   await relaunch();
 }

@@ -6,6 +6,8 @@ import { useViewMonth } from '../../store/MonthContext';
 import { useTheme } from '../../store/ThemeContext';
 import { useActiveAccount } from '../../store/AccountContext';
 import { useUpdateCheck } from '../../hooks/useUpdateCheck';
+import { useAutoInstall } from '../../hooks/useAutoInstall';
+import { restartApp } from '../../lib/updater';
 
 const NAV_ITEMS = [
   { to: '/dashboard',    icon: '◉',  key: 'nav.dashboard'    },
@@ -24,6 +26,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   const { accounts, activeAccount, setActiveAccountId } = useActiveAccount();
   // Quiet launch check: only used to flag a new version in the sidebar
   const { data: update } = useUpdateCheck();
+  const autoInstall = useAutoInstall(update);
   const location = useLocation();
 
   // Pages that show month-level data and benefit from the month selector
@@ -178,6 +181,22 @@ export default function AppLayout({ children }: { children: ReactNode }) {
             </NavLink>
           ))}
         </nav>
+
+        {/* Background update status */}
+        {autoInstall.state === 'downloading' && (
+          <div role="status" className="px-3 py-2 border-t border-slate-700 text-xs text-slate-400">
+            {t('updates.downloading_background', { version: update?.version })}
+            {autoInstall.progress !== null && ` ${Math.round(autoInstall.progress * 100)}%`}
+          </div>
+        )}
+        {autoInstall.state === 'ready' && (
+          <div role="status" className="px-3 py-2 border-t border-slate-700 space-y-1.5">
+            <p className="text-xs text-slate-300">{t('updates.ready_to_restart', { version: update?.version })}</p>
+            <button className="btn-primary w-full text-xs" onClick={() => restartApp()}>
+              {t('updates.restart_now')}
+            </button>
+          </div>
+        )}
 
         {/* Version + Theme Toggle */}
         <div className="px-3 py-3 border-t border-slate-700 flex items-center justify-between">

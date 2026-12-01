@@ -445,6 +445,9 @@
     "read_error": "Impossible de lire le fichier stocké"
   },
   "updates": {
+    "downloading_background": "Téléchargement de la mise à jour v{{version}}…",
+    "ready_to_restart": "Mise à jour v{{version}} installée.",
+    "restart_now": "Redémarrer maintenant",
     "title": "Mises à jour",
     "current_version": "Version actuelle : v{{version}}",
     "check_now": "Rechercher une mise à jour",

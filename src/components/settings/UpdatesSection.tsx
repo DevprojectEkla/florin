@@ -6,7 +6,7 @@ import {
   useAutoUpdateCheck,
   useSetAutoUpdateCheck,
 } from '../../hooks/useUpdateCheck';
-import { installUpdate, RELEASES_URL } from '../../lib/updater';
+import { installUpdate, restartApp, RELEASES_URL } from '../../lib/updater';
 
 export default function UpdatesSection() {
   const { t } = useTranslation();
@@ -24,6 +24,7 @@ export default function UpdatesSection() {
     setProgress(null);
     try {
       await installUpdate(info.update, setProgress);
+      await restartApp();
     } catch (e) {
       if (import.meta.env.DEV) console.error('Update install error:', e);
       setInstallError(t('updates.install_error'));

@@ -445,6 +445,9 @@
     "read_error": "Could not read the stored file"
   },
   "updates": {
+    "downloading_background": "Downloading update v{{version}}…",
+    "ready_to_restart": "Update v{{version}} installed.",
+    "restart_now": "Restart now",
     "title": "Updates",
     "current_version": "Current version: v{{version}}",
     "check_now": "Check for updates",
