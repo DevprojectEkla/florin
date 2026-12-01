@@ -24,45 +24,73 @@ export function dedupKey(date: string, label: string, amount: number): string {
 }
 
 /**
- * Known CA bank operation type prefixes.
+ * Known bank operation type prefixes, accent-free and upper-case.
  * Order matters: longer matches first to avoid partial matching.
  */
 const OPERATION_TYPES = [
   'ANNUL. OPE. DEBITRICES',
   'RETRAIT AU DISTRIBUTEUR',
   'VIREMENT EN VOTRE FAVEUR',
+  'REMISE DE CHEQUE',
+  'REMISE CHEQUE',
   'PAIEMENT PAR CARTE',
+  'PAIEMENT CARTE',
   'VIREMENT EMIS',
+  'VIREMENT RECU',
   'PRELEVEMENT',
+  'VIREMENT',
+  'CHEQUE',
 ];
 
+/** Longest type label we accept when inferring a type from a first line. */
+const MAX_INFERRED_TYPE_LENGTH = 32;
+
+/** Upper-case and strip accents while keeping the string length (so indexes still line up). */
+function foldKeepLength(s: string): string {
+  return s.replace(/[\u00c0-\u017f]/g, (ch) => ch.normalize('NFD')[0]).toUpperCase();
+}
+
+function flatten(s: string): string {
+  return s.replace(/\s+/g, ' ').trim();
+}
+
 /**
- * Split a CA bank label into operation type and detail.
- * e.g. "PAIEMENT PAR CARTE      X0475 CARREFOUR MARKET 75 PARIS 29/08"
- *   → { type: "Paiement carte", detail: "CARREFOUR MARKET 75 PARIS 29/08" }
+ * Split a bank label into operation type and detail.
+ * Handles the three shapes seen in practice:
+ *  - "PAIEMENT PAR CARTE      X0475 CARREFOUR MARKET 75 PARIS 29/08"
+ *  - multi-line exports: "Virement émis\nVIR INST vers X" (or joined with " - " by the CSV import)
+ *  - anything else with a short first line / a 3-space gap.
+ *
+ * e.g. → { type: "Carte", detail: "CARREFOUR MARKET 75 PARIS 29/08" }
  */
 export function splitLabel(label: string): { type: string; detail: string } {
-  const upper = label.toUpperCase();
+  const folded = foldKeepLength(label.trimStart());
+  const text = label.trimStart();
 
   for (const prefix of OPERATION_TYPES) {
-    if (upper.startsWith(prefix)) {
-      // Strip the prefix and any trailing whitespace/card ref (X0475 etc.)
-      let rest = label.slice(prefix.length).trim();
-      // Remove card number pattern "X0475 " at the start of the detail
+    if (folded.startsWith(prefix)) {
+      // Strip separators between the type and the detail (spaces, newlines, " - ", ":")
+      let rest = text.slice(prefix.length).replace(/^[\s:-]+/, '');
+      // Remove the card number pattern "X0475 " at the start of the detail
       rest = rest.replace(/^X\d{4}\s+/i, '');
-      // Also handle newline-based multiline labels
-      rest = rest.replace(/\n/g, ' ').replace(/\s{2,}/g, ' ').trim();
-      return { type: friendlyType(prefix), detail: rest || label };
+      rest = flatten(rest);
+      return { type: friendlyType(prefix), detail: rest || flatten(label) };
     }
   }
 
-  // No known prefix — try splitting on first large whitespace gap
-  const gapMatch = label.match(/^(\S+(?:\s\S+)*?)\s{3,}(.+)/);
-  if (gapMatch) {
-    return { type: gapMatch[1].trim(), detail: gapMatch[2].trim() };
+  // Unknown bank: a short first line is the type, the remaining lines the detail
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length > 1 && lines[0].length <= MAX_INFERRED_TYPE_LENGTH) {
+    return { type: lines[0], detail: flatten(lines.slice(1).join(' ')) };
   }
 
-  return { type: '', detail: label };
+  // Otherwise try splitting on the first large whitespace gap
+  const gapMatch = text.match(/^(\S+(?:\s\S+)*?)\s{3,}(.+)/);
+  if (gapMatch) {
+    return { type: gapMatch[1].trim(), detail: flatten(gapMatch[2]) };
+  }
+
+  return { type: '', detail: flatten(label) };
 }
 
 /**
@@ -82,12 +110,18 @@ export function sumSavingsNet(
 
 function friendlyType(raw: string): string {
   switch (raw) {
-    case 'PAIEMENT PAR CARTE':        return 'Carte';
+    case 'PAIEMENT PAR CARTE':
+    case 'PAIEMENT CARTE':            return 'Carte';
     case 'VIREMENT EMIS':             return 'Virement émis';
-    case 'VIREMENT EN VOTRE FAVEUR':  return 'Virement reçu';
+    case 'VIREMENT EN VOTRE FAVEUR':
+    case 'VIREMENT RECU':             return 'Virement reçu';
+    case 'VIREMENT':                  return 'Virement';
     case 'PRELEVEMENT':               return 'Prélèvement';
     case 'RETRAIT AU DISTRIBUTEUR':   return 'Retrait DAB';
     case 'ANNUL. OPE. DEBITRICES':    return 'Annulation';
+    case 'REMISE DE CHEQUE':
+    case 'REMISE CHEQUE':             return 'Remise chèque';
+    case 'CHEQUE':                    return 'Chèque';
     default: return raw;
   }
 }

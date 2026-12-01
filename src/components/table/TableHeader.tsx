@@ -1,3 +1,4 @@
+import { alignClass } from './ColGroup';
 import type { Column, SortConfig } from './types';
 
 interface TableHeaderProps<T = any> {
@@ -35,7 +36,7 @@ export function TableHeader<T>({
     <thead>
       <tr className="border-b border-slate-700 text-slate-400 text-xs uppercase tracking-wider">
         {selectable && (
-          <th className="px-3 py-2.5 w-12">
+          <th className="px-3 py-2.5">
             <input
               type="checkbox"
               checked={isAllSelected}
@@ -58,7 +59,7 @@ export function TableHeader<T>({
           return (
             <th
               key={column.id}
-              className={`px-3 py-2.5 text-${column.align || 'left'} ${column.width || ''} ${
+              className={`px-3 py-2.5 ${alignClass[column.align ?? 'left']} ${
                 isSortable ? 'cursor-pointer hover:text-slate-200 select-none' : ''
               }`}
               onClick={(e) => {
@@ -68,7 +69,7 @@ export function TableHeader<T>({
               }}
               title={isSortable ? 'Click to sort, Shift+Click to add to sort' : undefined}
             >
-              <div className="flex items-center gap-1.5">
+              <div className={`flex items-center gap-1.5 ${column.align === 'right' ? 'justify-end' : ''}`}>
                 <span>{column.label}</span>
                 {sortIcon && (
                   <span className="text-florin-400 text-xs">

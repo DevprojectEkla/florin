@@ -1,8 +1,10 @@
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useLayoutEffect } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { TableHeader } from './TableHeader';
 import { TableRow } from './TableRow';
-import type { DataTableProps, SortConfig, SortDirection } from './types';
+import { ColGroup } from './ColGroup';
+import { nextSortConfig, sortRows } from './sort';
+import type { DataTableProps, SortConfig } from './types';
 
 /**
  * Virtual scrolling table component for high-performance rendering of large datasets.
@@ -27,6 +29,7 @@ export function VirtualDataTable<T>({
   onSelectAll,
   isAllSelected = false,
   isSomeSelected = false,
+  presorted = false,
   estimatedRowHeight = 45, // Default row height in pixels
   overscan = 10, // Number of items to render outside visible area
 }: DataTableProps<T> & {
@@ -42,97 +45,33 @@ export function VirtualDataTable<T>({
   // Ref for the scrollable container
   const tableBodyRef = useRef<HTMLDivElement>(null);
 
+  // The body scrolls and shows a scrollbar the header does not have: pad the
+  // header by the same width so columns stay aligned.
+  const [scrollbarWidth, setScrollbarWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = tableBodyRef.current;
+    if (!el) return;
+    const measure = () => setScrollbarWidth(el.offsetWidth - el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [data.length, isLoading]);
+
   // Filter visible columns
   const displayColumns = useMemo(() => {
     if (!visibleColumns) return columns;
     return columns.filter(col => visibleColumns.has(col.id));
   }, [columns, visibleColumns]);
 
-  // Handle column sort
-  const handleSort = (columnId: string, addToExisting: boolean) => {
-    if (addToExisting) {
-      // Multi-column sort (Shift+Click)
-      const existingIndex = sortConfig.findIndex(c => c.column === columnId);
-      
-      if (existingIndex >= 0) {
-        // Column already in sort: cycle through asc → desc → remove
-        const existing = sortConfig[existingIndex];
-        const newDirection: SortDirection = 
-          existing.direction === 'asc' ? 'desc' : 
-          existing.direction === 'desc' ? null : 'asc';
-        
-        if (newDirection === null) {
-          // Remove from sort
-          setSortConfig(sortConfig.filter((_, i) => i !== existingIndex));
-        } else {
-          // Update direction
-          setSortConfig(
-            sortConfig.map((c, i) => 
-              i === existingIndex ? { ...c, direction: newDirection } : c
-            )
-          );
-        }
-      } else {
-        // Add to sort
-        setSortConfig([...sortConfig, { column: columnId, direction: 'asc' }]);
-      }
-    } else {
-      // Single-column sort (Regular click)
-      const existing = sortConfig.find(c => c.column === columnId);
-      const newDirection: SortDirection = 
-        !existing || existing.direction === null ? 'asc' :
-        existing.direction === 'asc' ? 'desc' : null;
-      
-      if (newDirection === null) {
-        setSortConfig([]);
-      } else {
-        setSortConfig([{ column: columnId, direction: newDirection }]);
-      }
-    }
-  };
+  const handleSort = (columnId: string, addToExisting: boolean) =>
+    setSortConfig(nextSortConfig(sortConfig, columnId, addToExisting));
 
-  // Apply sorting
-  const sortedData = useMemo(() => {
-    if (sortConfig.length === 0) return data;
-
-    return [...data].sort((a, b) => {
-      for (const config of sortConfig) {
-        const column = displayColumns.find(c => c.id === config.column);
-        if (!column || !config.direction) continue;
-
-        let aVal: any;
-        let bVal: any;
-
-        if (typeof column.accessor === 'function') {
-          aVal = column.accessor(a);
-          bVal = column.accessor(b);
-        } else {
-          aVal = a[column.accessor as keyof T];
-          bVal = b[column.accessor as keyof T];
-        }
-
-        // Handle null/undefined
-        if (aVal == null && bVal == null) continue;
-        if (aVal == null) return 1;
-        if (bVal == null) return -1;
-
-        // Compare values
-        let comparison = 0;
-        if (typeof aVal === 'string' && typeof bVal === 'string') {
-          comparison = aVal.localeCompare(bVal);
-        } else if (typeof aVal === 'number' && typeof bVal === 'number') {
-          comparison = aVal - bVal;
-        } else {
-          comparison = String(aVal).localeCompare(String(bVal));
-        }
-
-        if (comparison !== 0) {
-          return config.direction === 'asc' ? comparison : -comparison;
-        }
-      }
-      return 0;
-    });
-  }, [data, sortConfig, displayColumns]);
+  // Callers that already sorted skip the second pass
+  const sortedData = useMemo(
+    () => (presorted ? data : sortRows(data, columns, sortConfig)),
+    [data, columns, sortConfig, presorted]
+  );
 
   // Setup virtualizer
   const virtualizer = useVirtualizer({
@@ -174,7 +113,9 @@ export function VirtualDataTable<T>({
     <div className={`bg-slate-800 rounded-xl border border-slate-700 overflow-hidden ${className}`}>
       <div className="w-full">
         {/* Fixed Header */}
-        <table className="w-full text-sm">
+        <div style={{ paddingRight: scrollbarWidth }}>
+        <table className="w-full text-sm table-fixed">
+          <ColGroup columns={displayColumns} selectable={selectable} />
           <TableHeader 
             columns={displayColumns} 
             sortConfig={sortConfig} 
@@ -185,6 +126,7 @@ export function VirtualDataTable<T>({
             onSelectAll={onSelectAll}
           />
         </table>
+        </div>
 
         {/* Virtual Scrolling Body */}
         <div
@@ -220,7 +162,8 @@ export function VirtualDataTable<T>({
                     transform: `translateY(${virtualRow.start}px)`,
                   }}
                 >
-                  <table className="w-full text-sm">
+                  <table className="w-full text-sm table-fixed">
+                    <ColGroup columns={displayColumns} selectable={selectable} />
                     <tbody className="divide-y divide-slate-700/50">
                       <TableRow
                         row={row}

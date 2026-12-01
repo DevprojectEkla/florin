@@ -118,6 +118,12 @@ describe('Crédit Agricole style CSV', () => {
     });
   });
 
+  it('reports which table rows are transactions (not header/preamble/blank)', () => {
+    const rows = result.parsed.transactionRows!;
+    expect(rows).toHaveLength(3);
+    for (const r of rows) expect(table.rows[r][0]).toMatch(/^\d{2}\/\d{2}\/\d{4}$/);
+  });
+
   it('parses multi-line quoted labels and amounts', () => {
     const tx = result.parsed.transactions;
     expect(result.rejected).toEqual([]);

@@ -80,6 +80,7 @@
     }
   },
   "transaction": {
+    "amount": "Amount",
     "date":           "Date",
     "type":           "Type",
     "label":          "Description",
@@ -130,6 +131,11 @@
     "unclassified": "Unclassified"
   },
   "transactions": {
+    "sort_by": "Sort:",
+    "sort_date": "Date",
+    "sort_date_amount": "Date + amount",
+    "sort_date_amount_hint": "Sort by date, then by amount: identical operations end up next to each other",
+    "sort_shift_hint": "Shift+click a column header to add it to the sort",
     "search": "Search…",
     "unclassified_only": "Unclassified"
   },
@@ -243,6 +249,16 @@
     "capital_investments_year":  "Year Capital Investments"
   },
   "import": {
+    "doubts_title": "{{count}} rows to check",
+    "doubts_intro": "These rows of the file have the same date and amount as a row already in the app, but a different description. Say whether each one is the same operation (it will be skipped) or a different one (it will be imported).",
+    "doubts_in_file": "In file",
+    "doubts_in_app": "In app",
+    "doubts_same": "Same operation – skip",
+    "doubts_different": "Different – import",
+    "doubts_choice": "Your answer",
+    "doubts_all_same": "All the same",
+    "doubts_all_different": "All different",
+    "doubts_confirm": "Import ({{done}}/{{total}} answered)",
     "title":           "Import bank statement",
     "subtitle":        "Select a bank statement (.xlsx or .csv). CSV files from any bank are supported",
     "drop_hint":       "Click to select an .xlsx or .csv file",
@@ -404,6 +420,9 @@
     "delete_position_message": "This position will be permanently deleted."
   },
   "import_history": {
+    "tx_rows": "{{count}} transactions in {{lines}} lines of the file",
+    "tx_rows_expected": "the import recorded {{count}}",
+    "only_transactions": "Transaction lines only",
     "link": "Import history",
     "back": "Back to import",
     "title": "Import history",
@@ -492,5 +511,43 @@
     "error_date":               "Date is required",
     "error_label":              "Description is required",
     "error_amount":             "Invalid amount (must be > 0)"
+  },
+  "duplicates": {
+    "button": "Duplicates",
+    "button_hint": "Find and remove duplicated transactions",
+    "title": "Duplicate transactions",
+    "intro": "Rows with the same account, date and amount. Two identical purchases on the same day are legitimate, so check before deleting.",
+    "none": "No duplicates found.",
+    "select_suggested": "Select suggested ({{count}})",
+    "clear": "Clear selection",
+    "groups": "{{count}} groups",
+    "same_label": "same description – probable duplicate",
+    "other_label": "different descriptions",
+    "delete_row": "Delete this row",
+    "import_n": "import {{n}}",
+    "manual": "manual",
+    "delete_selected": "Delete {{count}} selected",
+    "confirm_title": "Delete these rows?",
+    "confirm_message": "{{count}} transactions will be deleted. This cannot be undone."
+  },
+  "month_sync": {
+    "button": "Sync by month",
+    "button_hint": "Use this file as the source of truth: remove duplicates and add missing rows, month by month",
+    "title": "Sync with the file, month by month",
+    "intro": "\"{{file}}\" ({{count}} rows) is the source of truth. For each selected month the app will hold exactly the file's rows: identical rows listed several times in the file are all kept, extra copies are removed.",
+    "col_month": "Month",
+    "col_file": "In file",
+    "col_app": "In app",
+    "col_add": "To add",
+    "col_remove": "To remove",
+    "in_sync": "in sync",
+    "details": "Details",
+    "manual_hint": "Includes {{count}} manual entries (never removed)",
+    "matched_loose": "{{count}} rows match an app row on date and amount only (different description): the app row is kept.",
+    "summary": "{{months}} months selected: {{remove}} rows to remove, {{add}} to add",
+    "apply": "Sync",
+    "confirm_title": "Sync with the file?",
+    "confirm_message": "{{months}} months: {{remove}} rows will be deleted and {{add}} added so the app matches the file. Deleting cannot be undone.",
+    "done": "{{removed}} rows removed, {{added}} added"
   }
 }

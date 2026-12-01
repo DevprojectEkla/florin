@@ -100,6 +100,7 @@
     }
   },
   "transaction": {
+    "amount": "Montant",
     "date":           "Date",
     "type":           "Type",
     "label":          "Libellé",
@@ -130,6 +131,11 @@
     "unsaved_changes": "Vous avez des modifications non enregistrées. Fermer quand même ?"
   },
   "transactions": {
+    "sort_by": "Tri :",
+    "sort_date": "Date",
+    "sort_date_amount": "Date + montant",
+    "sort_date_amount_hint": "Trie par date puis par montant : les opérations identiques se retrouvent côte à côte",
+    "sort_shift_hint": "Maj+clic sur un en-tête de colonne pour l'ajouter au tri",
     "search": "Rechercher…",
     "unclassified_only": "Non classées"
   },
@@ -243,6 +249,16 @@
     "capital_investments_year":  "Investissements Capital de l'année"
   },
   "import": {
+    "doubts_title": "{{count}} lignes à vérifier",
+    "doubts_intro": "Ces lignes du fichier ont la même date et le même montant qu'une ligne déjà dans l'application, mais un libellé différent. Indiquez pour chacune s'il s'agit de la même opération (elle sera ignorée) ou d'une autre (elle sera importée).",
+    "doubts_in_file": "Fichier",
+    "doubts_in_app": "Application",
+    "doubts_same": "Même opération – ignorer",
+    "doubts_different": "Différente – importer",
+    "doubts_choice": "Votre réponse",
+    "doubts_all_same": "Toutes identiques",
+    "doubts_all_different": "Toutes différentes",
+    "doubts_confirm": "Importer ({{done}}/{{total}} traitées)",
     "title":           "Importer un relevé bancaire",
     "subtitle":        "Sélectionnez un relevé bancaire (.xlsx ou .csv). Les fichiers CSV de toute banque sont pris en charge",
     "drop_hint":       "Cliquez pour sélectionner un fichier .xlsx ou .csv",
@@ -404,6 +420,9 @@
     "delete_position_message": "Cette position sera définitivement supprimée."
   },
   "import_history": {
+    "tx_rows": "{{count}} transactions sur {{lines}} lignes du fichier",
+    "tx_rows_expected": "l'import en a enregistré {{count}}",
+    "only_transactions": "Lignes de transactions uniquement",
     "link": "Historique des imports",
     "back": "Retour à l'import",
     "title": "Historique des imports",
@@ -492,5 +511,43 @@
     "error_date":               "La date est requise",
     "error_label":              "Le libellé est requis",
     "error_amount":             "Montant invalide (doit être > 0)"
+  },
+  "duplicates": {
+    "button": "Doublons",
+    "button_hint": "Trouver et supprimer les transactions en double",
+    "title": "Transactions en double",
+    "intro": "Lignes ayant le même compte, la même date et le même montant. Deux achats identiques le même jour sont légitimes : vérifiez avant de supprimer.",
+    "none": "Aucun doublon trouvé.",
+    "select_suggested": "Sélection suggérée ({{count}})",
+    "clear": "Tout désélectionner",
+    "groups": "{{count}} groupes",
+    "same_label": "même libellé – doublon probable",
+    "other_label": "libellés différents",
+    "delete_row": "Supprimer cette ligne",
+    "import_n": "import {{n}}",
+    "manual": "manuel",
+    "delete_selected": "Supprimer {{count}} sélectionnée(s)",
+    "confirm_title": "Supprimer ces lignes ?",
+    "confirm_message": "{{count}} transactions seront supprimées. Cette action est irréversible."
+  },
+  "month_sync": {
+    "button": "Synchroniser par mois",
+    "button_hint": "Utiliser ce fichier comme référence : supprimer les doublons et ajouter les lignes manquantes, mois par mois",
+    "title": "Synchroniser avec le fichier, mois par mois",
+    "intro": "« {{file}} » ({{count}} lignes) fait foi. Pour chaque mois sélectionné, l'application contiendra exactement les lignes du fichier : les lignes identiques listées plusieurs fois dans le fichier sont toutes conservées, les copies en trop sont supprimées.",
+    "col_month": "Mois",
+    "col_file": "Fichier",
+    "col_app": "Application",
+    "col_add": "À ajouter",
+    "col_remove": "À supprimer",
+    "in_sync": "synchronisé",
+    "details": "Détails",
+    "manual_hint": "Inclut {{count}} saisies manuelles (jamais supprimées)",
+    "matched_loose": "{{count}} lignes correspondent à une ligne de l'application par date et montant seulement (libellé différent) : la ligne de l'application est conservée.",
+    "summary": "{{months}} mois sélectionnés : {{remove}} lignes à supprimer, {{add}} à ajouter",
+    "apply": "Synchroniser",
+    "confirm_title": "Synchroniser avec le fichier ?",
+    "confirm_message": "{{months}} mois : {{remove}} lignes seront supprimées et {{add}} ajoutées pour que l'application corresponde au fichier. La suppression est irréversible.",
+    "done": "{{removed}} lignes supprimées, {{added}} ajoutées"
   }
 }

@@ -388,6 +388,7 @@ export function applyMapping(
 ): CsvApplyResult {
   const transactions: ParsedTransaction[] = [];
   const rejected: RejectedRow[] = [];
+  const transactionRows: number[] = [];
 
   const preamble = table.rows.slice(0, Math.max(0, mapping.headerRow));
   const cell = (row: string[], idx: number | null) => (idx === null ? '' : (row[idx] ?? ''));
@@ -430,6 +431,7 @@ export function applyMapping(
     }
 
     transactions.push({ date, label, debit, credit });
+    transactionRows.push(i);
   }
 
   const { from, to } = extractPeriod(preamble);
@@ -441,6 +443,7 @@ export function applyMapping(
       periodFrom: from,
       periodTo: to,
       transactions,
+      transactionRows,
     },
     rejected,
   };

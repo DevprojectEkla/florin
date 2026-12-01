@@ -15,7 +15,8 @@ import {
   type CsvTable,
 } from '../lib/csv-import';
 import { useQueryClient } from '@tanstack/react-query';
-import { importTransactions, type ImportResult } from '../db/import';
+import { findImportDoubts, importTransactions, type ImportResult } from '../db/import';
+import type { Doubt } from '../lib/reconcile';
 import { deleteTransactions } from '../db/transactions';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import { loadCsvProfile, saveCsvProfile } from '../db/csv-profiles';
@@ -28,6 +29,9 @@ import {
 import { normalizeAccountNumber } from '../lib/accounts';
 import { useActiveAccount } from '../store/AccountContext';
 import CsvMappingStep from '../components/import/CsvMappingStep';
+import MonthSyncModal from '../components/import/MonthSyncModal';
+
+type ImportAccount = { id: number; name: string; bank_name?: string; account_number?: string | null };
 
 interface CsvSession {
   table: CsvTable;
@@ -41,7 +45,7 @@ export default function Import() {
   const { accounts, activeAccount, setActiveAccountId } = useActiveAccount();
 
   const [status, setStatus] = useState<
-    'idle' | 'parsing' | 'mapping' | 'choose_account' | 'importing' | 'done' | 'error'
+    'idle' | 'parsing' | 'mapping' | 'choose_account' | 'resolve' | 'importing' | 'done' | 'error'
   >('idle');
   // Account the last import went into (may differ from the active account)
   const [targetAccount, setTargetAccount] = useState<{ id: number; name: string } | null>(null);
@@ -51,6 +55,10 @@ export default function Import() {
   // Raw bytes of the file being imported, kept so a copy can be stored with the import
   const sourceRef = useRef<Uint8Array | null>(null);
   const [confirmRemoveExtras, setConfirmRemoveExtras] = useState(false);
+  const [showSync, setShowSync] = useState(false);
+  // Rows that might already be in the app (same date and amount, other label), awaiting the user's answer
+  const [pending, setPending] = useState<{ account: ImportAccount; doubts: Doubt[] } | null>(null);
+  const [answers, setAnswers] = useState<Record<number, 'same' | 'different'>>({});
   const [parsed, setParsed] = useState<ParsedImport | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError]   = useState('');
@@ -102,10 +110,34 @@ export default function Import() {
     setStatus('choose_account');
   }
 
-  async function importInto(
-    parsedData: ParsedImport,
-    account: { id: number; name: string; bank_name?: string; account_number?: string | null }
-  ) {
+  /** Ask about doubtful rows first; import straight away when there are none. */
+  async function importInto(parsedData: ParsedImport, account: ImportAccount) {
+    setStatus('importing');
+    const doubts = await findImportDoubts(parsedData, account.id);
+    if (doubts.length > 0) {
+      setPending({ account, doubts });
+      setAnswers({});
+      setStatus('resolve');
+      return;
+    }
+    await finishImport(parsedData, account, []);
+  }
+
+  async function handleResolved() {
+    if (!parsed || !pending) return;
+    try {
+      const sameAs = pending.doubts
+        .filter((d) => answers[d.fileIndex] === 'same')
+        .map((d) => d.fileIndex);
+      setStatus('importing');
+      await finishImport(parsed, pending.account, sameAs);
+      setPending(null);
+    } catch (e) {
+      reportError(e);
+    }
+  }
+
+  async function finishImport(parsedData: ParsedImport, account: ImportAccount, sameAs: number[]) {
     setStatus('importing');
     const firstDate =
       parsedData.transactions.map((tx) => tx.date).sort()[0] ??
@@ -113,6 +145,7 @@ export default function Import() {
     const fy = await resolveFiscalYearForDate(account.id, firstDate);
     const importResult = await importTransactions(parsedData, account.id, fy.id, {
       sourceBytes: sourceRef.current ?? undefined,
+      sameAs,
     });
 
     // Remember the number so the next file for this account is matched automatically
@@ -224,6 +257,9 @@ export default function Import() {
     setTargetAccount(null);
     sourceRef.current = null;
     setConfirmRemoveExtras(false);
+    setPending(null);
+    setAnswers({});
+    setShowSync(false);
   }
 
   async function handleRemoveExtras() {
@@ -346,6 +382,19 @@ export default function Import() {
         </div>
       )}
 
+      {status === 'resolve' && pending && (
+        <ResolveDoubts
+          doubts={pending.doubts}
+          answers={answers}
+          onAnswer={(idx, a) => setAnswers((prev) => ({ ...prev, [idx]: a }))}
+          onAnswerAll={(a) =>
+            setAnswers(Object.fromEntries(pending.doubts.map((d) => [d.fileIndex, a])))
+          }
+          onCancel={handleReset}
+          onConfirm={handleResolved}
+        />
+      )}
+
       {status === 'parsing' && (
         <div className="card py-12 text-center">
           <div className="text-3xl animate-spin mb-3">⏳</div>
@@ -389,6 +438,14 @@ export default function Import() {
 
           <ImportCheck result={result} onReview={() => setConfirmRemoveExtras(true)} />
 
+          {parsed && targetAccount && (
+            <div className="text-center">
+              <button className="btn-ghost text-sm" onClick={() => setShowSync(true)} title={t('month_sync.button_hint')}>
+                ⚖ {t('month_sync.button')}
+              </button>
+            </div>
+          )}
+
           {targetAccount && (
             <p className="text-center text-sm text-slate-300">
               {t('import.imported_into', { account: targetAccount.name })}
@@ -419,6 +476,15 @@ export default function Import() {
             {t('import.import_another')}
           </button>
         </div>
+      )}
+
+      {showSync && parsed && targetAccount && (
+        <MonthSyncModal
+          open
+          parsed={parsed}
+          accountId={targetAccount.id}
+          onClose={() => setShowSync(false)}
+        />
       )}
 
       {result && (
@@ -498,6 +564,105 @@ function ImportCheck({ result, onReview }: { result: ImportResult; onReview: () 
           </button>
         </>
       )}
+    </div>
+  );
+}
+
+// ─── Doubtful rows ───────────────────────────────────────────────────────────
+
+function formatAmount(tx: { debit: number | null; credit: number | null }): string {
+  return tx.debit ? `-${tx.debit.toFixed(2)}` : `+${(tx.credit ?? 0).toFixed(2)}`;
+}
+
+/**
+ * Same date and amount as a row the app already holds, but a different label.
+ * The user decides whether each one is the same operation or a new one.
+ */
+function ResolveDoubts({
+  doubts, answers, onAnswer, onAnswerAll, onCancel, onConfirm,
+}: {
+  doubts: Doubt[];
+  answers: Record<number, 'same' | 'different'>;
+  onAnswer: (fileIndex: number, answer: 'same' | 'different') => void;
+  onAnswerAll: (answer: 'same' | 'different') => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+  const answered = doubts.filter((d) => answers[d.fileIndex]).length;
+
+  return (
+    <div className="card space-y-4">
+      <div>
+        <h2 className="text-lg font-semibold text-slate-100">
+          {t('import.doubts_title', { count: doubts.length })}
+        </h2>
+        <p className="text-slate-400 text-sm mt-1">{t('import.doubts_intro')}</p>
+      </div>
+
+      <div className="flex gap-2">
+        <button className="btn-ghost text-xs" onClick={() => onAnswerAll('same')}>
+          {t('import.doubts_all_same')}
+        </button>
+        <button className="btn-ghost text-xs" onClick={() => onAnswerAll('different')}>
+          {t('import.doubts_all_different')}
+        </button>
+      </div>
+
+      <ul className="space-y-3 max-h-[50vh] overflow-y-auto pr-1">
+        {doubts.map((d) => {
+          const answer = answers[d.fileIndex];
+          return (
+            <li key={d.fileIndex} className="rounded-lg border border-slate-700 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-3 text-xs font-mono text-slate-400">
+                <span>{d.tx.date}</span>
+                <span className="text-slate-200">{formatAmount(d.tx)} €</span>
+              </div>
+              <div className="grid grid-cols-[5rem_1fr] gap-x-2 gap-y-1 text-xs">
+                <span className="text-slate-500">{t('import.doubts_in_file')}</span>
+                <span className="text-slate-200 break-words min-w-0">{d.tx.label.replace(/\s+/g, ' ')}</span>
+                <span className="text-slate-500">{t('import.doubts_in_app')}</span>
+                <span className="text-slate-200 break-words min-w-0">{d.candidate.label.replace(/\s+/g, ' ')}</span>
+              </div>
+              <div className="flex gap-2" role="group" aria-label={t('import.doubts_choice')}>
+                <button
+                  className={`text-xs px-3 py-1 rounded-md border ${
+                    answer === 'same'
+                      ? 'bg-yellow-500/20 border-yellow-500 text-yellow-300'
+                      : 'border-slate-600 text-slate-300 hover:border-slate-400'
+                  }`}
+                  aria-pressed={answer === 'same'}
+                  onClick={() => onAnswer(d.fileIndex, 'same')}
+                >
+                  {t('import.doubts_same')}
+                </button>
+                <button
+                  className={`text-xs px-3 py-1 rounded-md border ${
+                    answer === 'different'
+                      ? 'bg-green-500/20 border-green-500 text-green-300'
+                      : 'border-slate-600 text-slate-300 hover:border-slate-400'
+                  }`}
+                  aria-pressed={answer === 'different'}
+                  onClick={() => onAnswer(d.fileIndex, 'different')}
+                >
+                  {t('import.doubts_different')}
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="flex gap-3">
+        <button className="btn-ghost flex-1" onClick={onCancel}>{t('common.cancel')}</button>
+        <button
+          className="btn-primary flex-1 disabled:opacity-40"
+          disabled={answered < doubts.length}
+          onClick={onConfirm}
+        >
+          {t('import.doubts_confirm', { done: answered, total: doubts.length })}
+        </button>
+      </div>
     </div>
   );
 }
